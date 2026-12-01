@@ -10,6 +10,22 @@ from pymars.utils import us, _Tee
 from .utils import _format_runtime
 
 def main():
+    """Run the PhoBOOS geometry CLI selected by ``sys.argv``.
+
+    Parses the command and YAML input, configures the requested JAX device,
+    dispatches to single-point, frequency, optimization, or transition-state
+    workflows, and writes console output to the geometry-specific log file.
+
+    Parameters
+    ----------
+    None
+
+    Returns
+    -------
+    None
+        Successful commands terminate through :func:`sys.exit`; configuration
+        and runtime errors propagate to the caller.
+    """
     start_time = __import__("time").perf_counter()
 
     parser = argparse.ArgumentParser(prog="phoboos",

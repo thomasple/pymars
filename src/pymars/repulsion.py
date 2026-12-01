@@ -5,11 +5,24 @@ import jax.numpy as jnp
 def setup_repulsion_potential(target_species, projectile_species, use_jax=False):
     """Setup a ZBL repulsion potential between projectiles and target atoms.
 
-    Args:
-        - target_species: array of shape (N,) with target atomic species indices
-        - projectile_species: atomic species index of the projectiles
-    Returns:
-        - repulsion_energies_and_forces: function that computes repulsion energies and forces
+    Parameters
+    ----------
+    target_species : array_like of int, shape (n_atoms,)
+        Atomic numbers for the target atoms.
+    projectile_species : int
+        Projectile atomic number.
+    use_jax : bool, optional
+        Use JAX operations in the returned function when true; otherwise use
+        NumPy. Defaults to false.
+
+    Returns
+    -------
+    callable
+        A function accepting batched target coordinates with shape
+        ``(batch_size, n_atoms, 3)`` and projectile coordinates with shape
+        ``(batch_size, 3)``. It returns repulsion energies
+        ``(batch_size,)``, target forces ``(batch_size, n_atoms, 3)``, and
+        projectile forces ``(batch_size, 3)``.
     """
 
     d = 0.46850
@@ -27,14 +40,23 @@ def setup_repulsion_potential(target_species, projectile_species, use_jax=False)
     np = jnp if use_jax else onp
 
     def repulsion_energies_and_forces(coordinates, projectile_coordinates):
-        """Compute ZBL repulsion energies and forces.
-        Args:
-            - coordinates: array of shape (batch_size,N,3) with target atomic coordinates
-            - projectile_coordinates: array of shape (batch_size,3) with projectile coordinates
-        Returns:
-            - energies: array of shape (batch_size,) with repulsion energies
-            - forces: array of shape (batch_size,N,3) with repulsion forces on target atoms
-            - projectile_forces: array of shape (batch_size,3) with repulsion forces on projectiles
+        """Compute batched repulsion energies and forces.
+
+        Parameters
+        ----------
+        coordinates : array_like, shape (batch_size, n_atoms, 3)
+            Target coordinates.
+        projectile_coordinates : array_like, shape (batch_size, 3)
+            Projectile coordinates.
+
+        Returns
+        -------
+        energies : array, shape (batch_size,)
+            Repulsion energies in the configured energy units.
+        forces : array, shape (batch_size, n_atoms, 3)
+            Repulsion forces on target atoms.
+        projectile_forces : array, shape (batch_size, 3)
+            Repulsion forces on projectiles.
         """
         vecs = coordinates - projectile_coordinates[:,None,:]  # (batch_size,N,3)
         rij = np.linalg.norm(vecs,axis=-1)  # (batch_size,N)

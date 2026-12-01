@@ -21,18 +21,37 @@ import jax
 
 
 def initialize_collision_simulation(simulation_parameters, verbose=True):
-    """
-    Initialize collision (or molecule-only) simulation with batch processing support.
-    
-    Handles parameter parsing (nested + legacy formats), loads model and initial geometry,
-    sets up per-trajectory or per-projectile dynamics with optional repulsion potential,
-    and returns integrator function + initial state for main loop.
+    """Prepare a batched collision or molecule-only molecular-dynamics system.
 
-    Returns a dict with:
-      - species, masses (numpy), coordinates (jnp), velocities (jnp), accelerations (jnp), charges (jnp or None)
-      - total_energies_and_forces callable
-      - integrate(...) function to run dynamics
-      - batch_size, dt
+    Reads nested configuration sections (or the supported legacy flat format),
+    loads the geometry and FeNNIX model, samples initial conditions, and
+    constructs the energy/force and Velocity-Verlet callables. When projectile
+    dynamics are enabled, the projectile is particle zero in returned state
+    arrays and is excluded from the FeNNIX molecular conformation.
+
+    Parameters
+    ----------
+    simulation_parameters : mapping
+        Simulation configuration. Requires an initial geometry and a model
+        path. Nested keys include ``input_parameters``,
+        ``calculation_parameters``, ``general_parameters``,
+        ``projectile_parameters``, ``dynamic_parameters``, and
+        ``output_details``. Direct callers may supply
+        ``general_parameters.seed_list`` for deterministic per-trajectory
+        initialization.
+    verbose : bool, optional
+        Print initialization details. Defaults to true.
+
+    Returns
+    -------
+    dict
+        Initialized system with ``species`` and ``masses`` NumPy arrays;
+        ``coordinates``, ``velocities``, and ``accelerations`` JAX arrays;
+        ``batch_size``; ``dt`` in picoseconds; ``initial_energies``; and
+        callable ``total_energies_and_forces`` and ``integrate`` entries.
+        The initial ``charges`` entry is ``None``. The ``integrate`` callable
+        returns updated coordinates, velocities, accelerations, energies,
+        optional energy data, per-atom charges, and optional variance.
     """
 
     # Extract nested parameter sections (new config format)
@@ -243,6 +262,24 @@ def initialize_collision_simulation(simulation_parameters, verbose=True):
         )
 
         def total_energies_and_forces(full_coordinates, conformation):
+            """Evaluate model plus projectile-repulsion energies and forces.
+
+            Parameters
+            ----------
+            full_coordinates : array, shape (batch_size, n_target + 1, 3)
+                Coordinates with the projectile at particle index zero.
+            conformation : mapping
+                Preprocessed FeNNol conformation containing the target atoms.
+
+            Returns
+            -------
+            tuple
+                ``(energies, forces, variance, charges)`` with energies in
+                kcal/mol, forces shaped like ``full_coordinates``, variance
+                shaped ``(batch_size,)`` (NaN when not provided), and charges
+                shaped ``(batch_size, n_target + 1)`` (NaN where unavailable,
+                including the projectile).
+            """
             # Collision mode: full_coordinates are (batch_size, N+1, 3) with projectile at index 0
             coordinates_model = full_coordinates[:, 1:, :]  # Extract target atoms (skip projectile)
             projectile_coordinates = full_coordinates[:, 0, :]  # Extract projectile position(s)
@@ -304,6 +341,23 @@ def initialize_collision_simulation(simulation_parameters, verbose=True):
     else:
         # Non-collision mode: molecule only (no projectile particle)
         def total_energies_and_forces(full_coordinates, conformation):
+            """Evaluate molecule-only FeNNol energies, forces, and auxiliaries.
+
+            Parameters
+            ----------
+            full_coordinates : array, shape (batch_size, n_atoms, 3)
+                Molecular coordinates.
+            conformation : mapping
+                Preprocessed FeNNol conformation for these coordinates.
+
+            Returns
+            -------
+            tuple
+                ``(energies, forces, variance, charges)`` with energies in
+                kcal/mol, forces shaped like ``full_coordinates``, variance
+                shaped ``(batch_size,)`` (NaN when not provided), and charges
+                shaped ``(batch_size, n_atoms)`` (NaN when unavailable).
+            """
             # Non-collision mode: full_coordinates are (batch_size, N, 3)
             coordinates_model = full_coordinates[:, :, :]
             
@@ -382,6 +436,36 @@ def initialize_collision_simulation(simulation_parameters, verbose=True):
         return velocities, accelerations, energies, _var, _chrg  # energies is (batch_size,)
 
     def integrate(initial_coordinates, initial_velocities, accelerations, step=0, energy_output_file=None, energy_steps=100):
+        """Advance one batch by one Velocity-Verlet timestep.
+
+        Parameters
+        ----------
+        initial_coordinates : array, shape (batch_size, n_particles, 3)
+            Current molecular coordinates, including the projectile in
+            collision mode.
+        initial_velocities : array, shape (batch_size, n_particles, 3)
+            Current particle velocities.
+        accelerations : array, shape (batch_size, n_particles, 3)
+            Current accelerations.
+        step : int, optional
+            Current zero-based integration step, used to determine output
+            intervals. Defaults to zero.
+        energy_output_file : str or list of str, optional
+            Energy output path, or one path per trajectory. If omitted, no
+            energy file is written.
+        energy_steps : int, optional
+            Write energy output every this many steps. Defaults to 100.
+
+        Returns
+        -------
+        tuple
+            ``(coordinates, velocities, accelerations, energies, energy_data,
+            charges, frame_variance)``. ``energy_data`` is a dictionary or
+            ``None`` when this step is not an output step; ``charges`` has one
+            value per particle and trajectory (NaN where unavailable);
+            ``frame_variance`` is an array when model variance tracking is
+            enabled and available, otherwise ``None``.
+        """
         # Main dynamics integration step using Velocity Verlet algorithm
         # Called once per timestep by main loop
         # Returns updated coordinates, velocities, accelerations, energies, and optional energy output data
@@ -446,11 +530,32 @@ def initialize_collision_simulation(simulation_parameters, verbose=True):
 
     def write_energy_output(output_file, step, velocities, masses, potential_energies, dt, frame_variance=None):
         """
-        Write energy data to output file(s) for each trajectory in batch.
-        
-        Computes kinetic energy from velocities, combines with potential energy,
-        calculates temperature, and writes to file(s) in FeNNol format.
-        Per-trajectory energy files for batch_size > 1 (e.g., energies_0.out, energies_1.out).
+        Write formatted total, potential, and kinetic energies for each trajectory.
+
+        Parameters
+        ----------
+        output_file : str or list of str
+            Output filename, or explicit per-trajectory filenames.
+        step : int
+            Integration step number written to the file.
+        velocities : array, shape (batch_size, n_particles, 3)
+            Current particle velocities, used to calculate kinetic energy and
+            temperature.
+        masses : array
+            Particle masses in the integrator's internal units.
+        potential_energies : array, shape (batch_size,)
+            Potential energy for each trajectory.
+        dt : float
+            Timestep in picoseconds.
+        frame_variance : array, optional
+            Model-provided ensemble variance for each trajectory.
+
+        Returns
+        -------
+        dict
+            One-dimensional arrays under ``total_energies``,
+            ``potential_energies``, ``kinetic_energies``, and ``temperatures``,
+            plus ``variances`` (or ``None``).
         """
         # Compute kinetic energy per trajectory: 0.5 * m * v^2 summed over all atoms
         # masses is shaped (1, N, 1) for broadcasting; velocities is (batch_size, N, 3)

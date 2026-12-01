@@ -22,6 +22,16 @@ def _next_indexed_path(path):
     """Return the path a NEW run should write to for a file that must not be
     overwritten by successive batch runs in the same directory.
 
+    Parameters
+    ----------
+    path : str or os.PathLike
+        Desired unindexed output path.
+
+    Returns
+    -------
+    path-like
+        The original path on a first run, or the next available indexed path.
+
     Rule:
       - If neither the plain (unindexed) file nor any '<root>_N<ext>' indexed
         variant exists yet: return the plain path unchanged (first run).
@@ -71,6 +81,19 @@ def _pick_last_created_candidate(candidates, base_name):
     Rule: if a plain file exists, keep it; otherwise choose the highest indexed
     variant. This matches the policy of preferring the most recent output while
     still preserving the base name for the next run.
+
+    Parameters
+    ----------
+    candidates : sequence of str
+        Candidate output paths.
+    base_name : str
+        Configured output basename used to identify indexed variants.
+
+    Returns
+    -------
+    str or None
+        The plain path, highest-indexed path, last candidate when no indexed
+        name matches, or ``None`` if there are no candidates.
     """
     if not candidates:
         return None
@@ -102,8 +125,29 @@ def _archive_previous_batch_outputs(input_file, cwd=None, simulation_parameters=
       - non-traj XYZ files are copied rather than moved (typically the starting geometry);
       - configured .out files are copied into the archive folder, while keeping the
         root file in place for the incoming run to overwrite/append as needed;
+      - the input YAML is copied into the archive folder;
       - if a trajectory file is present but no matching output file is found for the
         configured outputs, raise an error.
+
+    Parameters
+    ----------
+    input_file : str or os.PathLike
+        YAML file used to launch the new run.
+    cwd : str or os.PathLike, optional
+        Directory to scan for stale artifacts. Defaults to the current directory.
+    simulation_parameters : mapping, optional
+        Parsed YAML configuration. If omitted, it is loaded from ``input_file``.
+
+    Returns
+    -------
+    None
+        Creates an archive folder and moves/copies matching artifacts when found.
+
+    Raises
+    ------
+    RuntimeError
+        If a stale trajectory exists but no matching configured energy or
+        summary output is available to archive with it.
     """
     cwd = cwd or os.getcwd()
     if simulation_parameters is None:
@@ -226,6 +270,17 @@ def _archive_previous_batch_outputs(input_file, cwd=None, simulation_parameters=
 
 
 def print_version_info() -> None:
+    """Print PyMARS, Python, dependency, and host-device version information.
+
+    Parameters
+    ----------
+    None
+
+    Returns
+    -------
+    None
+        Information is written to standard output.
+    """
     import sys
     import platform
     from importlib.metadata import version as pkg_version, PackageNotFoundError
@@ -300,6 +355,23 @@ def print_version_info() -> None:
     print(f"GPU              : {gpu_str}")
 
 def main() -> None:
+    """Run the PyMARS command-line program.
+
+    Reads the input YAML named in ``sys.argv``, configures the execution
+    environment, initializes and runs the molecular dynamics simulation, and
+    writes trajectory and restart outputs. The ``--version`` and ``--test``
+    options are handled before parsing a simulation input.
+
+    Parameters
+    ----------
+    None
+
+    Returns
+    -------
+    None
+        Normal execution completes without a return value. CLI options and
+        failures may terminate via :func:`sys.exit`.
+    """
     # Handle --version early, before argparse demands input_file
     if "--version" in sys.argv:
         print_version_info()
@@ -654,7 +726,28 @@ def main() -> None:
         return path if path.endswith(".npz") else path + ".npz"
 
     def _normalize_init_array(arr, batch_size, name):
-        """Normalize init arrays to shape (batch_size, N, 3)."""
+        """Normalize a saved initial-state array to batched shape.
+
+        Parameters
+        ----------
+        arr : array_like
+            Saved coordinates, velocities, or accelerations.
+        batch_size : int
+            Required number of trajectories.
+        name : str
+            Array name included in validation errors.
+
+        Returns
+        -------
+        numpy.ndarray, shape (batch_size, n_particles, 3)
+            Input array with a leading batch dimension added for a single
+            trajectory when needed.
+
+        Raises
+        ------
+        ValueError
+            If the array rank or batch dimension is incompatible.
+        """
         arr = np.asarray(arr)
         if arr.ndim == 2:
             if batch_size == 1:
@@ -777,6 +870,19 @@ def main() -> None:
           - energies.out -> energies_0.out, energies_1.out
           - energies     -> energies_0, energies_1
           - my.out.file  -> my.out_0.file, my.out_1.file
+
+        Parameters
+        ----------
+        base_path : str or os.PathLike
+            Configured output filename.
+        n : int
+            Number of trajectory-specific paths to generate.
+
+        Returns
+        -------
+        list of str
+            Paths with zero-based trajectory indices inserted before the
+            extension.
         """
         root, ext = os.path.splitext(base_path)
         return [f"{root}_{i}{ext}" for i in range(n)]
@@ -1083,7 +1189,21 @@ def main() -> None:
         return
 
     def _resolve_existing_path(path_str, bases):
-        """Resolve a file path by checking absolute path, searching candidate bases, or current dir."""
+        """Resolve a path against absolute, candidate-base, and current paths.
+
+        Parameters
+        ----------
+        path_str : str or os.PathLike or None
+            Path to resolve.
+        bases : sequence of str or os.PathLike
+            Directories searched for a relative path, in priority order.
+
+        Returns
+        -------
+        str, os.PathLike, or None
+            Existing path, made absolute for the current-directory fallback;
+            otherwise ``None``.
+        """
         if path_str is None:
             return None
         if os.path.isabs(path_str) and os.path.exists(path_str):
@@ -1097,7 +1217,23 @@ def main() -> None:
         return None
 
     def _move_if_exists(src_path, dst_dir, dst_name=None):
-        """Move a file from src_path to dst_dir, optionally renaming to dst_name. Overwrites existing target."""
+        """Move an existing file into a directory, optionally renaming it.
+
+        Parameters
+        ----------
+        src_path : str or os.PathLike or None
+            Source file. ``None`` is skipped silently; a missing non-None
+            source is reported.
+        dst_dir : str or os.PathLike
+            Destination directory, which must already exist.
+        dst_name : str, optional
+            Destination filename. Defaults to the source basename.
+
+        Returns
+        -------
+        None
+            Moves the source file when it exists, replacing an existing target.
+        """
         if src_path is None:
             #print(f"# [BATCH_DEBUG] move skipped (source is None) -> dst_dir={dst_dir}")
             return
@@ -1113,7 +1249,23 @@ def main() -> None:
             print(f"# Warning: expected file not found, skipping move: {src_path}")
 
     def _copy_if_exists(src_path, dst_dir, dst_name=None):
-        """Copy a file from src_path to dst_dir, optionally renaming to dst_name."""
+        """Copy an existing file into a directory, optionally renaming it.
+
+        Parameters
+        ----------
+        src_path : str or os.PathLike or None
+            Source file. ``None`` is skipped silently; a missing non-None
+            source is reported.
+        dst_dir : str or os.PathLike
+            Destination directory, which must already exist.
+        dst_name : str, optional
+            Destination filename. Defaults to the source basename.
+
+        Returns
+        -------
+        None
+            Copies the source file when it exists.
+        """
         if src_path is None:
             #print(f"# [BATCH_DEBUG] copy skipped (source is None) -> dst_dir={dst_dir}")
             return
@@ -1126,7 +1278,26 @@ def main() -> None:
             print(f"# Warning: expected file not found, skipping copy: {src_path}")
 
     def _copy_input_yaml_with_seed(src_path, dst_dir, seed_value):
-        """Copy input YAML and set the first `seed:` line to seed_value."""
+        """Copy a run's YAML into a SIM directory for a single-trajectory rerun.
+
+        The first ``seed`` entry is replaced (or appended if absent), and the
+        first ``batch_size`` entry, if present, is set to one.
+
+        Parameters
+        ----------
+        src_path : str or os.PathLike or None
+            Source YAML file.
+        dst_dir : str or os.PathLike
+            Destination directory.
+        seed_value : int
+            Seed assigned to this trajectory.
+
+        Returns
+        -------
+        None
+            Writes the copied and updated YAML when the source exists. Missing
+            files and copy/update failures are reported to standard output.
+        """
         if src_path is None:
             return
         if not os.path.isfile(src_path):

@@ -29,11 +29,21 @@ class _Tee:
 def format_batch_conformations(species,coordinates,total_charge=0):
     """Format batch conformations into a dictionary for FeNNol model processing.
 
-    Args:
-     - species: array of shape (Nat,) with atomic species indices
-     - coordinates: array of shape (M,Nat,3) with atomic coordinates for M conformations
-    Returns:
-     - conformation: dict with keys 'species', 'coordinates','natoms','batch_index'
+    Parameters
+    ----------
+    species : array_like of int, shape (n_atoms,)
+        Atomic numbers shared by all conformations.
+    coordinates : array_like, shape (batch_size, n_atoms, 3)
+        Coordinates for each conformation.
+    total_charge : int, optional
+        Total charge assigned to every conformation. Defaults to zero.
+
+    Returns
+    -------
+    dict
+        FeNNol inputs with flattened ``species`` and ``coordinates`` arrays,
+        per-conformation ``natoms`` and ``total_charge`` arrays, and a
+        ``batch_index`` mapping each atom to its conformation.
     """
     
     batch_size, Nat = coordinates.shape[0:2]
@@ -54,11 +64,18 @@ def format_batch_conformations(species,coordinates,total_charge=0):
 def update_conformation(conformation, new_coordinates):
     """Update coordinates in a batch conformation dictionary.
 
-    Args:
-     - conformation: dict with keys 'species', 'coordinates','natoms','batch_index' 
-        - new_coordinates: array of shape (M,Nat,3) with new atomic coordinates for M conformations 
-    Returns:
-     - updated_conformation: dict with updated 'coordinates'
+    Parameters
+    ----------
+    conformation : dict
+        Existing packed FeNNol conformation dictionary.
+    new_coordinates : array_like, shape (batch_size, n_atoms, 3)
+        Replacement coordinates.
+
+    Returns
+    -------
+    dict
+        A shallow copy of ``conformation`` with flattened, dtype-adjusted
+        ``coordinates``; all other entries are preserved.
     """
     use_x64 = bool(jax.config.read("jax_enable_x64"))
     coord_dtype = jnp.float64 if use_x64 else jnp.float32
@@ -67,10 +84,15 @@ def update_conformation(conformation, new_coordinates):
 def get_composition_string(species):
     """Get a string representation of the composition from species array.
 
-    Args:
-     - species: array of shape (N,) with atomic species indices
-    Returns:
-     - composition_str: string representing the composition, e.g. "O1_H2"    
+    Parameters
+    ----------
+    species : array_like of int
+        Atomic numbers.
+
+    Returns
+    -------
+    str
+        Composition string such as ``"O1_H2"``.
     """
     species_set, counts = np.unique(species, return_counts=True)
     composition_str = "_".join(
@@ -80,8 +102,34 @@ def get_composition_string(species):
 
 
 def write_xyz_frame(f, symbols, coordinates, charges=None, **kwargs):
-    """Write a single XYZ frame.
-    Supports an optional `comment` kwarg (2nd XYZ line) and optional per-atom charges.
+    """Write one XYZ frame to an open text stream.
+
+    The comment text is supplied as ``comment=...`` and optional charges are
+    appended as a fifth field on each atom row.
+
+    Parameters
+    ----------
+    f : text file object
+        Writable stream receiving the frame.
+    symbols : sequence of str
+        Chemical symbols, one per atom.
+    coordinates : array_like, shape (n_atoms, 3)
+        Cartesian coordinates.
+    charges : array_like, shape (n_atoms,), optional
+        Per-atom charges to append to the coordinate rows.
+    **kwargs
+        Optional ``comment`` string for the second XYZ line. Other keyword
+        arguments are ignored.
+
+    Returns
+    -------
+    None
+        Writes and flushes the XYZ frame.
+
+    Raises
+    ------
+    ValueError
+        If ``charges`` does not contain one value per symbol.
     """
     nat = len(symbols)
     comment = kwargs.get("comment", "")
