@@ -13,7 +13,49 @@ from pymars.utils import write_xyz_frame, format_batch_conformations, us
 
 def run_opt(xyz_file, model_file, outfile=None, dt=0.002,
             total_charge=0, tolerance=1e-2, max_steps=10000, keep_every=-1, dxmax=0.2, final_spt=True):
-    "Minimize the energy of a molecular geometry using a FENNIX model"
+    """Optimize a molecular geometry with FeNNIX energies and FIRE dynamics.
+
+    The optimized coordinates are always evaluated for a final energy. When
+    ``keep_every`` is positive, an optimization trajectory is also written.
+
+    Parameters
+    ----------
+    xyz_file : str or os.PathLike
+        Input XYZ geometry; the last frame is used.
+    model_file : str or os.PathLike
+        Path to the FeNNIX model file.
+    outfile : str or os.PathLike, optional
+        Destination for the optimized XYZ. Defaults to the input stem with
+        ``.opt.xyz`` suffix.
+    dt : float, optional
+        FIRE optimizer timestep passed to FeNNol. Defaults to 0.002; the CLI
+        converts its configured femtosecond timestep to picoseconds first.
+    total_charge : int, optional
+        Total molecular charge. Defaults to zero.
+    tolerance : float, optional
+        Convergence tolerance passed as the optimizer's ``atol``. Defaults to
+        ``1e-2``.
+    max_steps : int, optional
+        Maximum number of FIRE iterations. Defaults to 10,000.
+    keep_every : int, optional
+        Trajectory retention interval passed to the optimizer. A positive
+        value writes an XYZ trajectory; the default ``-1`` writes only the
+        final geometry.
+    dxmax : float, optional
+        Maximum displacement passed to the optimizer as ``max_disp``.
+        Defaults to 0.2.
+    final_spt : bool, optional
+        If true, print and return final forces and model charges where
+        available. The final energy is evaluated either way. Defaults to true.
+
+    Returns
+    -------
+    tuple
+        ``(output_file, energy, forces, charges)``. ``output_file`` is the
+        optimized geometry path; ``energy`` is the final energy in kcal/mol.
+        When ``final_spt`` is true, ``forces`` has shape ``(n_atoms, 3)`` and
+        ``charges`` is an array or ``None``. Otherwise both are ``None``.
+    """
 
     # read the coordinates from the xyz file
     print(f"Reading coordinates from: {xyz_file}")
@@ -94,6 +136,22 @@ def run_opt(xyz_file, model_file, outfile=None, dt=0.002,
     )
 
     def total_energies_and_forces(full_coordinates, conformation):
+        """Evaluate FeNNIX energy, forces, and optional atomic charges.
+
+        Parameters
+        ----------
+        full_coordinates : array, shape (1, n_atoms, 3)
+            Coordinates for the single optimized geometry.
+        conformation : mapping
+            Preprocessed FeNNol conformation passed to the model.
+
+        Returns
+        -------
+        tuple
+            ``(energies, forces, charges)`` with a leading batch dimension.
+            Charges are ``None`` when the model does not provide them;
+            energies and forces are converted to kcal/mol-based units.
+        """
         coordinates_model = full_coordinates[None, :, :]
 
         # Compute ML potential energy and forces from model

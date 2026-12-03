@@ -3,7 +3,27 @@ import numpy as np
 from datetime import timedelta
 
 def read_xyz_file(xyz_path: str) -> tuple[list[str], np.ndarray]:
-    """Read a single-frame XYZ file."""
+    """Read the first XYZ frame and return its symbols and coordinates.
+
+    Parameters
+    ----------
+    xyz_path : str
+        Path to the XYZ file.
+
+    Returns
+    -------
+    symbols : list of str
+        Chemical symbols in file order.
+    coordinates : numpy.ndarray, shape (n_atoms, 3)
+        Cartesian coordinates as float64 values.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the input path does not exist.
+    ValueError
+        If the atom count, frame length, or coordinate fields are invalid.
+    """
     if not os.path.exists(xyz_path):
         raise FileNotFoundError(f"XYZ file not found: {xyz_path}")
 
@@ -40,6 +60,19 @@ def read_xyz_file(xyz_path: str) -> tuple[list[str], np.ndarray]:
     return species, np.array(coords, dtype=np.float64)
 
 def _format_runtime(elapsed_seconds):
+    """Format elapsed time rounded to the nearest whole second.
+
+    Parameters
+    ----------
+    elapsed_seconds : float
+        Elapsed duration in seconds.
+
+    Returns
+    -------
+    str
+        Human-readable duration containing nonzero day, hour, minute, and
+        second units.
+    """
     elapsed = timedelta(seconds=int(round(elapsed_seconds)))
     days = elapsed.days
     hours, remainder = divmod(elapsed.seconds, 3600)

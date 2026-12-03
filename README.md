@@ -1,6 +1,6 @@
 # pymars
 
-pymars is a compact toolkit to prepare and run reactive trajectories simulations. 
+pymars is a compact toolkit to prepare and run reactive trajectory simulations.
 It provides helpers to build initial configurations, set up short-range ZBL repulsion for projectile atoms and run short collision simulations using FeNNol energy models.
 
 The project focuses on collision setup and trajectory integration. 
@@ -15,13 +15,18 @@ Key features
 
 Requirements & installation
 - Environment with Python >= 3.10
-- Core runtime dependencies: `fennol` (see `pyproject.toml`), `numpy`, `scipy`, and `jax` (used by FeNNol workflows) and their dependencies. 
+- Core runtime dependencies: `fennol[cuda]`, `jax`, `numpy`, `scipy`, and `PyYAML` (see `pyproject.toml`).
 
-See `installation_guide.txt` for a step-by-step installation and troubleshooting notes.
+Install the base package with `pip install .`. PhoBOOS commands also require the
+optional ASE and Sella dependencies; install them with `pip install ".[phoboos]"`.
+See [Installation_guide.md](Installation_guide.md) for platform-specific installation
+and troubleshooting notes. The project requires Python 3.10 or newer.
 
 Quickstart (CLI)
 
-The repository includes ready-to-run example inputs and sample molecules under `examples/`.
+The repository includes example YAML templates and sample molecules under `examples/`.
+The templates use placeholder model paths, and some geometry paths may need to be
+replaced with files available in your checkout.
 
 - PyMARS examples: `examples/pymars/input.yaml` and the sample geometry files in `examples/pymars/`
 - PhoBOOS examples: `examples/phoboos/singlepoint-freq/input.yaml`, `examples/phoboos/optimization/input.yaml`, `examples/phoboos/optts/input.yaml`, and `examples/phoboos/tssearch/input.yaml`
@@ -41,13 +46,13 @@ calculation_parameters:
   device: cpu                         # Options: 'cpu', 'cuda:0', 'gpu:0', etc. Default: cpu
   model: "/path/to/fennix/model.fnx"  # Path to FENNIX model file
   double_precision: false             # Use double precision (float64) instead of single (float32). Default: false
-  save_initial: true                  # If true, saves the initial configuration as <xyzfilename>.dyn.init.npz or batch version <xyzfilename>.batchdyn.init.npz
-  restart_traj: false                 # If true, continue from <xyzfilename>.dyn.restart.npz if it exists; always saves last state
+  save_initial: true                  # If true, saves <geometry-stem>.dyn.init.npz or the batch version <geometry-stem>.batchdyn.init.npz
+  restart_traj: false                 # If true, resume from <geometry-stem>.dyn.restart.npz if it exists; always saves last state
 
 general_parameters:
   temperature: 300.0   # Temperature in Kelvin
   batch_size: 1        # Number of parallel simulations (trajectories)
-  seed: 123456789      # Random seed for reproducibility (0 to 999,999,999). If not set, a random seed is used.
+  seed: 123456789      # Random seed for reproducibility. If not set, random seed(s) are used.
   save_steps: 100      # Save trajectory frames every N steps
   save_energy: 100     # Save energy data every N steps
   save_summary: 1000   # Write summary statistics every N steps (must be >= save_energy)
@@ -65,11 +70,9 @@ projectile_parameters:
   max_impact_parameter: 0.5       # Maximum impact parameter in angstrom
 
 thermostat_parameters:
-  # Currently only NVE (microcanonical, energy-conserving) ensemble is supported
-  NO_thermostat: true  # Use NVE (microcanonical) ensemble
-  # Future thermostat options (not yet implemented):
-  # LGV_thermostat: false  # Use Langevin thermostat
-  # gamma: 0.0  # Friction constant in THz (for Langevin thermostat)
+  # The integrator always uses NVE; this flag controls the summary drift label.
+  NO_thermostat: true
+  # Langevin thermostat fields are not implemented.
 
 dynamic_parameters:
   dt_dyn: 1.0      # Timestep in femtoseconds (fs)
@@ -77,57 +80,48 @@ dynamic_parameters:
 
 output_details:
   trajectory_file: "trajectory.xyz"  # Output trajectory file
-  #[...]
-  
   energies_file: "energies.out"  # Output energy file (recommended to use .out extension)
-  # [...]
-  
   track_variance: false     # If true, add a Var(eV^2) column to energies.out using the model's etot_ensemble_var.
                             # Requires a FeNNol model that exposes 'etot_ensemble_var' in its auxiliary output.
                             # Automatically disabled when batch_size > 1.
-  summary_file: "summary.out"   # Output summary statistics file (recommended to use .out extension) [...]
+  summary_file: "summary.out"   # Output summary statistics file (recommended to use .out extension)
 ```
 
-Run the simulation using the provided CLI entry point:
+Replace the placeholder model path in the example with a valid FeNNIX `.fnx` model
+before running it. The checked-in `examples/pymars/input.yaml` runs molecule-only
+dynamics (`projectile_flag: false`); set that flag to `true` for a collision run.
+Run the sample configuration using the provided CLI entry point:
 
 ```bash
 pymars examples/pymars/input.yaml
 ```
 
-This will run a collision simulation and write a trajectory file (default `trajectory.xyz`) in the current working directory.
+This runs the checked-in molecule-only configuration and writes the configured
+trajectory file (default `trajectory.xyz`) in the current working directory.
+The `pymars --version` flag prints package/runtime and hardware information;
+`pymars --test` runs the project test suite (requires the development dependency
+`pytest`).
 
 For the geometry-focused tooling:
 
 ```bash
 phoboos spt examples/phoboos/singlepoint-freq/input.yaml
+phoboos freq examples/phoboos/singlepoint-freq/input.yaml
 phoboos opt examples/phoboos/optimization/input.yaml
 phoboos optts examples/phoboos/optts/input.yaml
 phoboos tssrc examples/phoboos/tssearch/input.yaml
 ```
 
-Recent changes (1.7.X)
------------------------------------
-
-The last update changed both the examples and the PhoBOOS runtime behavior:
-
-- `phoboos` now prints total runtime on normal exit, instead of only a generic termination message.
-- The vibrational frequency workflow now prints the frequency sequence one mode per line after the formatted report.
-- PhoBOOS transition-state search now uses separate search-stage and refinement-stage parameters.
-- The PhoBOOS example inputs were reorganized into dedicated folders for `singlepoint-freq`, `optimization`, `optts`, and `tssearch`.
-- The main `pymars` example input now documents verbose output control, initial-state replay, and restart handling.
-
-The configuration reference below matches the example files in `examples/`.
-
 ### Main `pymars` example (`examples/pymars/input.yaml`)
 
-The main collision-simulation example currently includes these sections and keys:
+The main example configuration includes these sections and keys:
 
 - `calculation_parameters`
   - `device`: Compute device, such as `cpu` or `cuda:0`.
   - `model`: Path to the FENNIX model file.
   - `double_precision`: Use float64 coordinates and velocities when true.
   - `save_initial`: Save the initial state to a `.npz` file when true.
-  - `start_from_init`: Load the saved initial state when present.
+  - `start_from_init`: Load a saved initial state when true and `restart_traj` is false.
   - `restart_traj`: Resume from a restart file when present.
 
 - `general_parameters`
@@ -151,9 +145,9 @@ The main collision-simulation example currently includes these sections and keys
   - `max_impact_parameter`: Maximum impact parameter in angstrom.
 
 - `thermostat_parameters`
-  - `NO_thermostat`: Use NVE / microcanonical dynamics.
-  - `LGV_thermostat`: Legacy Langevin toggle kept for compatibility.
-  - `gamma`: Langevin friction constant.
+  - `NO_thermostat`: Controls whether the summary labels energy drift as NVE; integration is always NVE.
+  - `NVE_thermostat`: Legacy alias used when `NO_thermostat` is absent.
+  - Langevin settings such as `LGV_thermostat` and `gamma` are not implemented.
 
 - `dynamic_parameters`
   - `dt_dyn`: Timestep in femtoseconds.
@@ -218,7 +212,7 @@ config = {
     'general_parameters': {
         'temperature': 300.0,
         'batch_size': 2,
-        'seed': 12345,
+        'seed_list': [12345, 12346],
         'save_steps': 100,
         'save_energy': 100,
     },
@@ -231,8 +225,6 @@ config = {
     },
     'thermostat_parameters': {
         'NO_thermostat': True,
-        'LGV_thermostat': False,
-        'gamma': 0.0,
     },
     'dynamic_parameters': {
         'dt_dyn': 1.0,
@@ -252,7 +244,7 @@ save_energy = 100  # Write every 100 steps
 
 # perform a few integration steps
 for i in range(10):
-    coords, vels, accs, energies = integrate(
+    coords, vels, accs, energies, energy_data, charges, variance = integrate(
         coords, vels, accs,
         step=i,
         energy_output_file=energy_files,
@@ -289,7 +281,7 @@ When running with `batch_size > 1` and a single configured filename, pymars inse
 Batch output and SIM export
 ---------------------------
 
-When running batch simulations (`batch_size > 1`), pymars automatically organizes per-trajectory outputs into timestamped simulation folders (`SIM00000`, `SIM00001`, …):
+When running batch simulations (`batch_size > 1`), pymars automatically organizes per-trajectory outputs into sequential simulation folders (`SIM00000`, `SIM00001`, …):
 
 - **SIM folder creation**: One folder per trajectory, numbered sequentially based on existing folders (e.g., if `SIM00000` and `SIM00001` exist, the next batch starts at `SIM00002`).
 - **Artifact organization**: Per-trajectory output files are moved and renamed into their respective SIM folder:
@@ -297,7 +289,8 @@ When running batch simulations (`batch_size > 1`), pymars automatically organize
   - Energy file (e.g., `energies_0.out` → `energies.out` in `SIM00000`)
   - Summary file (e.g., `summary_0.out` → `summary.out` in `SIM00000`)
   - This makes each SIM folder self-contained with consistently-named output files.
-- **Input YAML copy with per-trajectory seed**: The input configuration YAML is copied into each SIM folder and its `seed:` line is rewritten to contain that trajectory's assigned seed. This enables easy reproduction of any single trajectory from the batch.
+- **Input YAML copy with per-trajectory seed**: The input configuration YAML is copied into each SIM folder, its `seed:` line is rewritten to that trajectory's assigned seed, and `batch_size` is set to `1`. This provides a single-trajectory rerun configuration.
+- **Initial state**: Each SIM folder also receives that trajectory's initial coordinates, velocities, and accelerations as `<geometry-stem>.dyn.init.npz`.
 
 Example batch output structure after a 3-trajectory run:
 ```
@@ -322,9 +315,9 @@ Restart files and variance tracking
 ---------------------------------
 
 Restart files
-: When a run finishes pymars saves the last state to a restart file so you can resume later. The restart filename is derived from the input geometry basename and is written next to the input YAML (for example, when your YAML is `examples/input.yaml` the restart file will be `examples/<base>.dyn.restart.npz`). numpy's `savez` is used, so the on-disk file ends with `.npz`.
+: When a run finishes PyMARS saves the last state to a restart file so you can resume later. The restart filename uses the input geometry stem (the filename without its extension) and is written next to the input YAML (for example, for `aspirin.xyz`, the restart file is `aspirin.dyn.restart.npz`). NumPy's `savez` is used, so the on-disk file ends with `.npz`.
 
-To resume a run set `calculation_parameters.restart_traj: true` in your YAML. pymars will look for `<base>.dyn.restart` and `<base>.dyn.restart.npz` next to the YAML and load positions/velocities/accelerations and the saved `step` if present.
+To resume a run set `calculation_parameters.restart_traj: true` in your YAML. PyMARS looks for `<geometry-stem>.dyn.restart` and `<geometry-stem>.dyn.restart.npz` next to the YAML and loads positions, velocities, accelerations, and the saved step if present. If neither file exists, it reports that it is starting from the initial configuration. `dynamic_parameters.step_dyn` is the target step count, so set it higher than the saved step to continue integrating.
 
 Variance tracking (model-provided)
 : If your FeNNol model exposes an ensemble variance per-frame named `etot_ensemble_var` pymars can record it in the energy output. Enable this with:
@@ -362,6 +355,7 @@ The signatures below reflect the current development implementation and the func
 
 - `pymars.md`
   - `initialize_collision_simulation(simulation_parameters, verbose=True)` — prepare all arrays and return a dict with keys including `integrate`, `coordinates`, `velocities`, `accelerations`, `species`, `masses`, `dt`, and batch metadata. The function supports both nested and legacy flat configuration layouts.
+  - Direct calls use resolved seeds from `general_parameters.seed_list`; the `pymars` CLI converts `general_parameters.seed` into this per-trajectory list.
 
 - `pymars.utils`
   - `us` — unit system (L=angstrom, T=ps, E=kcal/mol)
@@ -370,26 +364,48 @@ The signatures below reflect the current development implementation and the func
   - `get_composition_string(species)` — build a composition string such as `O1_H2`.
   - `write_xyz_frame(...)` — write a single XYZ frame, including optional charges and a custom comment line.
 
+### Source and test map
+
+- `src/pymars/__init__.py` — `pymars` command-line entry point; reads YAML, configures the JAX device and random seeds, runs dynamics, writes logs/restart files, and exports batch results.
+- `src/pymars/md.py` — initializes the FeNNIX model and molecular/projectile state, builds collision or molecule-only forces, and provides the batched Velocity-Verlet integrator and energy writer.
+- `src/pymars/initial_configuration.py` — reads and centers XYZ geometries, samples molecular velocities and projectile impact conditions, and removes center-of-mass motion.
+- `src/pymars/rotation_utils.py` — random and Fibonacci-grid orientation helpers.
+- `src/pymars/repulsion.py` — ZBL-like short-range projectile/target repulsion energy and forces.
+- `src/pymars/utils.py` — unit system, FeNNol conformation packing, composition formatting, XYZ output, and stdout/stderr tee logging.
+- `src/pymars/phoboos/__init__.py` — PhoBOOS command-line parser, device setup, configuration dispatch, and run logging.
+- `src/pymars/phoboos/singlepoint.py` — single-point energy, force, and optional model-charge reporting.
+- `src/pymars/phoboos/frequencies.py` — ASE vibrational analysis, formatted frequency report, and `<geometry-stem>.molden` output.
+- `src/pymars/phoboos/optiminimize.py` — minimum-energy geometry optimization using FeNNol's FIRE helper.
+- `src/pymars/phoboos/sella_ts.py` — Sella transition-state optimization and ASE NEB transition-state search.
+- `src/pymars/phoboos/utils.py` — single-frame XYZ parsing and elapsed-time formatting.
+- `examples/` — YAML configuration templates and sample geometries; replace placeholder model and geometry paths as needed.
+- `tests/` — focused tests for CLI flags, configuration compatibility, initialization, rotation, variance output, and batch export. `tests/mock_model.fnx` supports tests without a production model.
+
 Initial state saving and reproducibility
 ------------------------------------------
 
 Initial conditions replay (batch → single trajectory)
-: When running batch simulations (`batch_size > 1`), pymars saves the exact initial conditions (positions, velocities, accelerations) for each trajectory:
-- **Single trajectory**: saved to `<xyzfilename>.dyn.init.npz` in the simulation folder
-- **Batch**: saved to `<xyzfilename>.batchdyn.init.npz` in the parent directory
+: PyMARS saves initial coordinates, velocities, and accelerations for reproducibility:
+- **Single trajectory**: `<geometry-stem>.dyn.init.npz` beside the input YAML.
+- **Batch**: `<geometry-stem>.batchdyn.init.npz` in the current working directory when `save_initial` is enabled; batch export also creates one `.dyn.init.npz` file per `SIMXXXXX` folder.
 
-These files are controlled by the `save_initial` flag (default `true`). When set to `false`, no initial state files are written.
+`calculation_parameters.save_initial` (default `true`) controls the single-run
+`.dyn.init.npz` file or the parent `.batchdyn.init.npz` file. Batch export also
+writes one per-trajectory `.dyn.init.npz` file into every `SIMXXXXX` folder, even
+when `save_initial` is false.
 
 To reproduce a single trajectory from a batch run:
-1. Locate the trajectory's `<xyzfilename>.dyn.init.npz` file in its `SIMXXXXX` folder
-2. Run with `batch_size: 1` and the per-trajectory seed; pymars will automatically load the saved initial state (when `restart_traj: false`)
-3. This ensures bit-identical initial conditions
+1. Locate the trajectory's `<geometry-stem>.dyn.init.npz` file in its `SIMXXXXX` folder
+2. Use the copied input YAML, which already sets `batch_size: 1` and the per-trajectory seed, and set `calculation_parameters.start_from_init: true`
+3. Keep `calculation_parameters.restart_traj: false`; the saved initial state is loaded only when `start_from_init` is enabled
 
-**Important note**: Floating-point arithmetic depends on batch shape (batch_size). Running a trajectory extracted from a batch with `batch_size: 1` will have slightly different numerical paths due to:
+This reuses the saved initial coordinates, velocities, and accelerations. Floating-point arithmetic can still depend on batch shape, so running an extracted trajectory with `batch_size: 1` may follow a different numerical path due to:
 - Different vectorization order in JAX/NumPy operations
 - Different floating-point reduction sequences
 
-For bit-wise reproducibility across trajectories and batches, use `save_initial: true` (default).
+Keep `save_initial: true` (the default) to preserve initial-state files for
+reruns. This does not guarantee bit-for-bit trajectory agreement across
+different batch sizes or numerical environments.
 
 Seeding and random number generation
 : pymars uses NumPy's modern Generator API (`np.random.default_rng(seed)`) with per-trajectory seeding:
@@ -401,7 +417,7 @@ Seeding and random number generation
   - Comma-separated string (for batch runs) → split into per-trajectory seeds
   - Missing/`null` → random unique seeds are generated per trajectory
 - For batch runs (`batch_size > 1`), all seeds must be **unique**; duplicates in user-provided lists trigger an error; duplicates in auto-generated lists are regenerated
-- Output logs print the resolved per-trajectory seed list for reference
+- With `output_details.verbose: true`, logs print the resolved per-trajectory seed list for reference
 
 **How seeds are used**:
 Each trajectory gets its own NumPy Generator seeded with `seed_list[b]`. This RNG drives:
@@ -421,11 +437,11 @@ Modern NumPy (`>= 1.17`) uses `Generator(PCG64)` by default:
 
 
 **Reproducibility metadata**:
-At startup, pymars prints:
-- NumPy version and SciPy version
-- Hardware/platform info (OS, release, machine, processor)
+With `output_details.verbose: true`, PyMARS prints NumPy and SciPy versions,
+hardware/platform details (OS, release, machine, processor), and the resolved
+seed list. The PyMARS package version is printed on every run.
 
-Recording these alongside your seed list ensures **full reproducibility** across machines and time:
+Recording these alongside your seed list helps with reproducibility across machines and time:
 For example:
 
 ```
@@ -438,7 +454,7 @@ For example:
 # Coordinate dtype: float32
 ```
 
-**Note on reproducibility across batch sizes**: Different batch sizes lead to different JAX/NumPy vectorization paths and floating-point reduction orders, even with identical seeds. For guaranteed numerical reproducibility, use identical batch sizes, versions, and machine.
+**Note on reproducibility across batch sizes**: Different batch sizes lead to different JAX/NumPy vectorization paths and floating-point reduction orders, even with identical seeds. For the most reproducible results, keep batch sizes, library versions, and hardware consistent.
 
 Floating-point precision
 : By default, pymars uses single precision (float32) for coordinates, velocities, and rotations. Set `calculation_parameters.double_precision: true` to use float64:
@@ -448,14 +464,15 @@ calculation_parameters:
   double_precision: true  # Use float64 for coordinates and velocities
 ```
 
-Masses and atomic species remain in float32 for efficiency. The flag is printed at runtime:
+Masses remain float32 and species identifiers remain int32. The coordinate dtype
+is printed at runtime:
 ```
 # Coordinate dtype: float64
 ```
 
-**Note**: Double precision reduces but does not eliminate numerical divergence in chaotic dynamics (MD trajectories). For guaranteed reproducibility, use identical batch shapes and NumPy/SciPy versions.
+**Note**: Double precision reduces but does not eliminate numerical divergence in chaotic dynamics (MD trajectories). For the most reproducible results, keep batch shapes and NumPy/SciPy versions consistent.
 
-# PhOBOOS Toolkit
+# PhoBOOS Toolkit
 
 ## PhoBOOS commands (`spt`, `freq`, `opt`, `optts`, `tssrc`)
 --------------------------
@@ -565,6 +582,7 @@ Implementation details:
 - The code explicitly normalizes the geometry before the Hessian step: center of mass removal and principal-axis alignment are done to reduce rotational/translational artifacts.
 - The report is built in `_format_report()`, which reshapes each mode, estimates reduced masses, converts to force constants, and prints real frequencies with imaginary modes kept negative.
 - The final output includes the block report and a one-line-per-mode frequency list in cm^-1, matching the runtime behavior currently implemented in `pymars.phoboos.frequencies`.
+- A Molden vibrational-analysis file named `<geometry-stem>.molden` is written beside the input geometry.
 
 Input parameters used are the same as `phoboos spt`:
 - `calculation_parameters.model`: FeNNIX model path
@@ -703,26 +721,32 @@ opt.run(fmax=fmax_ci, steps=max_steps)
 This phase is the key CI-NEB step: the image with the largest energy is driven uphill along the local tangent while the other images relax downhill in the orthogonal directions. The code then selects the highest-energy image as the rough transition-state guess.
 
 The `effort` setting controls the search strategy:
-- `low`: 12 images, loose CI-NEB search.
-- `medium`: 20 images, loose CI-NEB search.
-- `high`: 20 images plus a zoom refinement around the peak image before handing the best candidate to the final TS optimizer.
-- A positive integer is also accepted as a direct image-count override. The CLI treats it as `n_images=effort` and runs the loose NEB pass with that many images.
+- `low`: 12 intermediate images (plus the two endpoints), loose CI-NEB search.
+- `medium`: 20 intermediate images (plus the two endpoints), loose CI-NEB search.
+- `high`: 20 intermediate images plus a zoom refinement around the peak before handing the best candidate to the final TS optimizer.
+- A positive integer is also accepted as an override for the number of intermediate images. The CLI treats it as `n_images=effort` and runs the loose NEB pass.
 
 After the NEB search, the code passes the saddle guess into Sella (`order=1`) for a final transition-state optimization. This is the same RS-PRFO-style optimization used by `phoboos optts` and is intended to converge the approximate NEB image into a true first-order saddle point.
 
 # Further info 
 
 ### Program output:
-the program implements internal logging to a file called <input structure filename>.out
+Both CLIs mirror terminal output to a log file beside the input YAML. PyMARS uses
+the initial geometry basename (for example, `aspirin.out`); PhoBOOS uses the
+initial geometry basename, or `<initial>_to_<final>.out` for `tssrc`. Batch
+PyMARS runs use indexed log filenames to avoid overwriting earlier batch logs.
+
+For implementation notes on random-number streams and CPU parallelization, see
+[Additional_notes.md](Additional_notes.md).
 
 ### Notes on units
 - Lengths are in angstroms, time in picoseconds (ps), energies in kcal/mol — see `pymars.utils.us` for the unit system used across the code. Forces are in kcal/mol/angstroms.
-- default units in the configuration YAML are expected to be in the unit system (A, ps, kcal/mol); e.g., time step `dt: 0.001` corresponds to 1 fs. Input units can be specified explicitly in the YAML keys (e.g., `dt[fs]: 1.0`).
+- PyMARS `dynamic_parameters.dt_dyn` is specified in femtoseconds and converted internally to picoseconds. Other quantities use the unit system above; the FeNNol YAML parser also accepts explicit units in supported keys.
 
 Thermostat configuration
 
-- `thermostat_parameters.NO_thermostat: true` (default) — use NVE (microcanonical, energy-conserving) ensemble
-- The old name `NVE_thermostat` is still supported for backward compatibility but `NO_thermostat` is preferred
+- The MD integrator always uses NVE dynamics; Langevin thermostatting is not implemented.
+- `NO_thermostat` (or legacy `NVE_thermostat`) only controls whether the summary reports the NVE energy-drift metric.
 
 ### Testing
 
@@ -732,9 +756,13 @@ Run the unit tests with pytest:
 pytest -v
 ```
 
-The `tests/` directory contains simple, focused tests that also serve as usage examples:
-- `tests/aspirin.xyz` — small sample geometry used in the tests.
-- `tests/test_batch_sim_export.py` — regression test for batch SIM folder creation, artifact organization, per-trajectory seed rewriting, and initial state file handling (`<prefix>.dyn.init.npz`).
+The `tests/` directory contains focused tests that also serve as usage examples:
+- `tests/aspirin.xyz`, `tests/Methilammonium.xyz`, and `tests/Urea-H.xyz` — sample geometries.
+- `tests/test_config_formats.py` and `tests/test_config_parsing.py` — nested/legacy configuration and collision-mode coverage.
+- `tests/test_initial_configuration.py` and `tests/test_rotation_utils.py` — geometry, velocity, projectile, and rotation helpers.
+- `tests/test_variance_tracking.py` — model variance energy output.
+- `tests/test_batch_sim_export.py` — SIM folder export, per-trajectory seed rewriting, and initial-state handling.
+- `tests/test_cli_flags.py` and `tests/test_model_config.py` — CLI and model configuration behavior.
 
 ### Development & contributing
 - Please open issues or pull requests for new features or bug fixes.

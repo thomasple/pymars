@@ -12,14 +12,38 @@ from fennol.utils.periodic_table import PERIODIC_TABLE_REV_IDX
 from pymars.utils import us
 
 def _coerce_atoms(endpoint):
-    """Return an ASE Atoms object from either a file path or an Atoms instance."""
+    """Return a copy/read of an endpoint as an ASE ``Atoms`` object.
+
+    Parameters
+    ----------
+    endpoint : str, os.PathLike, or ase.Atoms
+        Geometry file path or ASE structure.
+
+    Returns
+    -------
+    ase.Atoms
+        A copy of the input structure, or the structure read from the path.
+    """
     if isinstance(endpoint, Atoms):
         return endpoint.copy()
     return read(endpoint)
 
 
 def _reshape_mode(mode, natoms):
-    """Reshape a vibrational mode to (natoms, 3) if necessary."""
+    """Reshape a vibrational mode to per-atom Cartesian displacements.
+
+    Parameters
+    ----------
+    mode : array_like
+        Vibrational mode, either flattened or already atom-by-3.
+    natoms : int
+        Number of atoms in the mode.
+
+    Returns
+    -------
+    numpy.ndarray, shape (natoms, 3)
+        Mode displacement vectors.
+    """
     mode = np.asarray(mode, dtype=float)
     if mode.shape == (natoms * 3,):
         mode = mode.reshape(natoms, 3)
@@ -29,7 +53,21 @@ def _reshape_mode(mode, natoms):
 
 
 def _estimate_reduced_mass(mode, masses):
-    """Estimate the reduced mass (in amu) for a vibrational mode."""
+    """Estimate a mode's effective reduced mass.
+
+    Parameters
+    ----------
+    mode : array_like, shape (n_atoms, 3)
+        Normal-mode displacement vectors.
+    masses : array_like, shape (n_atoms,)
+        Atomic masses in atomic mass units.
+
+    Returns
+    -------
+    float
+        Estimated reduced mass in atomic mass units, or NaN for a zero mode or
+        zero denominator.
+    """
     mode = np.asarray(mode, dtype=float)
     norm = np.linalg.norm(mode)
     if norm == 0.0:
@@ -42,7 +80,21 @@ def _estimate_reduced_mass(mode, masses):
 
 
 def _force_constant_from_frequency(freq_cm, reduced_mass_amu):
-    """Estimate the force constant (in N/m) from the vibrational frequency (in cm^-1) and reduced mass (in amu)."""
+    """Convert a frequency (cm^-1) and reduced mass(amu) to a harmonic force constant(N/m).
+
+    Parameters
+    ----------
+    freq_cm : float
+        Frequency in inverse centimeters.
+    reduced_mass_amu : float
+        Reduced mass in atomic mass units.
+
+    Returns
+    -------
+    float
+        Force constant in millidynes per angstrom, or NaN if either input is
+        non-finite.
+    """
     if not np.isfinite(freq_cm) or not np.isfinite(reduced_mass_amu):
         return np.nan
     amu_to_kg = 1.66053906660e-27
@@ -53,7 +105,18 @@ def _force_constant_from_frequency(freq_cm, reduced_mass_amu):
 
 
 def _format_frequency(freq):
-    """Return a real-valued wavenumber, preserving imaginary modes as negative values."""
+    """Represent an imaginary frequency as a negative real wavenumber.
+
+    Parameters
+    ----------
+    freq : scalar
+        Real or complex frequency.
+
+    Returns
+    -------
+    float
+        Real frequency value, with imaginary modes represented negatively.
+    """
     freq = np.asarray(freq)
     if np.iscomplexobj(freq):
         real_part = float(np.real(freq))
@@ -69,6 +132,21 @@ def _format_frequency2(freq):
     """Format an ASE frequency in cm^-1 for Molden output.
 
     Imaginary frequencies are represented as negative real values.
+
+    Parameters
+    ----------
+    freq : scalar
+        Real or complex ASE frequency.
+
+    Returns
+    -------
+    float
+        Frequency in inverse centimeters, with imaginary modes negative.
+
+    Raises
+    ------
+    ValueError
+        If the input has significant real and imaginary components.
     """
     freq = complex(freq)
     real_part = freq.real
@@ -86,10 +164,31 @@ def _format_frequency2(freq):
     )
 
 def write_molden_freq(filename, atoms, freqs, modes):
-    """Write a Molden file with frequencies in cm^-1.
+    """Write a Molden file containing a molecular geometry and normal modes (cm^-1).
 
-    Imaginary frequencies are written as negative real values.
-    Modes must have shape (nmodes, natoms, 3).
+    Imaginary frequencies are represented as negative real values.
+
+    Parameters
+    ----------
+    filename : str or os.PathLike
+        Destination Molden filename.
+    atoms : ase.Atoms
+        Geometry and atom metadata to serialize.
+    freqs : array_like, shape (n_modes,)
+        Vibrational frequencies in inverse centimeters.
+    modes : array_like, shape (n_modes, n_atoms, 3)
+        Normal-mode displacement vectors.
+
+    Returns
+    -------
+    None
+        Writes the Molden file.
+
+    Raises
+    ------
+    ValueError
+        If the number of frequencies and modes differs, or the modes have an
+        incompatible shape.
     """
     import numpy as np
     from ase.units import Bohr
@@ -139,7 +238,22 @@ def write_molden_freq(filename, atoms, freqs, modes):
                 f.write(f"{dx:14.8f} {dy:14.8f} {dz:14.8f}\n")
 
 def _format_report(atoms, vib, energy_conv):
-    "Format the vibrational analysis report for output."
+    """Format frequencies, mode energies, reduced masses, and displacements.
+
+    Parameters
+    ----------
+    atoms : ase.Atoms
+        Geometry whose masses and atomic numbers label the modes.
+    vib : ase.vibrations.Vibrations
+        Completed ASE vibrational calculation.
+    energy_conv : float
+        Conversion factor from ASE vibrational energies in eV to kcal/mol.
+
+    Returns
+    -------
+    str
+        Multiline vibrational analysis report.
+    """
     freqs = np.asarray([_format_frequency2(freq) for freq in vib.get_frequencies()], dtype=float)
     energies = np.asarray(vib.get_energies(), dtype=float)
     energies_kcalmol = energies * energy_conv
@@ -192,7 +306,29 @@ def _format_report(atoms, vib, energy_conv):
     return "\n".join(lines)
 
 def run_freq(xyz_file, model_file, outfile=None, total_charge=0):
-    "Calculate the energy and vibrational frequencies of a molecular geometry (either xyz or ase atoms) using a FENNIX model"
+    """Run harmonic vibrational analysis for a geometry with a FeNNIX model.
+
+    The structure is centered and aligned with its principal axes before ASE
+    finite-difference vibrations are evaluated. The report is printed, and a
+    Molden file is written beside the geometry.
+
+    Parameters
+    ----------
+    xyz_file : str or os.PathLike
+        Path to the input XYZ geometry.
+    model_file : str or os.PathLike
+        Path to the FeNNIX model file.
+    outfile : str or os.PathLike, optional
+        Optional path at which to write the text report.
+    total_charge : int, optional
+        Total molecular charge. Defaults to zero.
+
+    Returns
+    -------
+    None
+        Prints the report and writes the Molden file; if ``outfile`` is given,
+        also writes the report there.
+    """
     import numpy as np
     
     atoms = _coerce_atoms(xyz_file)

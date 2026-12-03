@@ -22,14 +22,53 @@ from fennol.utils.io import last_xyz_frame
 from pymars.utils import write_xyz_frame, format_batch_conformations, us
 
 def _coerce_atoms(endpoint):
-    """Return an ASE Atoms object from either a file path or an Atoms instance."""
+    """Return an endpoint as an independent ASE ``Atoms`` object.
+
+    Parameters
+    ----------
+    endpoint : str, os.PathLike, or ase.Atoms
+        Geometry file path or ASE structure.
+
+    Returns
+    -------
+    ase.Atoms
+        A copy of the input structure, or the structure read from the path.
+    """
     if isinstance(endpoint, Atoms):
         return endpoint.copy()
     return read(endpoint)
 
 
 def run_tsopt(xyz_file,  model_file, log_file, outfile=None, total_charge=0, fmax=0.2, max_steps=1000):
-    "Optimize the molecular geometry of a transition state using a FENNIX model and Sella optimizer(RS-PRFO)"
+    """Optimize a first-order transition state with the Sella optimizer.
+
+    Writes the optimized geometry and an XYZ-formatted optimization
+    trajectory. By default, the geometry filename is based on ``xyz_file``;
+    for an ASE ``Atoms`` input it is based on ``log_file``.
+
+    Parameters
+    ----------
+    xyz_file : str, os.PathLike, or ase.Atoms
+        Initial transition-state guess, either an XYZ file or an ASE structure.
+    model_file : str or os.PathLike
+        Path to the FeNNIX model file.
+    log_file : str or os.PathLike
+        Sella log output path.
+    outfile : str or os.PathLike, optional
+        Destination for the optimized XYZ geometry.
+    total_charge : int, optional
+        Total molecular charge. Defaults to zero.
+    fmax : float, optional
+        Sella force convergence threshold in eV/angstrom. Defaults to 0.2.
+    max_steps : int, optional
+        Maximum number of Sella optimization steps. Defaults to 1,000.
+
+    Returns
+    -------
+    tuple
+        ``(atoms, output_file)`` where ``atoms`` is the optimized ASE
+        ``Atoms`` object and ``output_file`` is its path as a ``Path``.
+    """
 
     atoms = _coerce_atoms(xyz_file)
     if isinstance(xyz_file, Atoms):
@@ -113,13 +152,52 @@ def run_tsopt(xyz_file,  model_file, log_file, outfile=None, total_charge=0, fma
 
 
 def run_tssrc(xyz_file1, xyz_file2, model_file, log_file, n_images=12, outfile=None, total_charge=0, max_steps=1000, fmax=0.3, mode="loose"):
-    "Run a transition state search using Nudged Elastic Band (NEB) method with a FENNIX model"
-    " the algorithm ues the NEB-TS approach to find a transition state guess between two endpoints (reactant and product)."
-    " In particular, it tries to  loosely optimize every single image along the path to the minimum energy path (MEP)"
-    "   and loosens the climbing image to a medium tolerance )) "
-    " Once this loose threshold is reached, it terminates the NEB phase early and hands the climbing image's coordinates directly to "
-    " a formal analytical Transition State optimizer (OptTS), which tightly converges to a final tolerance"
-    #fmax in eV/Angstrom
+    """Search a reactant-to-product path with NEB and select a TS guess.
+
+    Endpoints are aligned before interpolation. The workflow relaxes an
+    interpolated band, performs a climbing-image pass, and optionally performs
+    a local zoom refinement when ``mode="tight"``. It writes the resulting
+    highest-energy image as an XYZ guess; final Sella optimization is a
+    separate operation.
+
+    Parameters
+    ----------
+    xyz_file1 : str, os.PathLike, or ase.Atoms
+        Reactant endpoint.
+    xyz_file2 : str, os.PathLike, or ase.Atoms
+        Product endpoint.
+    model_file : str or os.PathLike
+        Path to the FeNNIX model file.
+    log_file : str or os.PathLike
+        NEB log path; trajectory files are created beside it.
+    n_images : int, optional
+        Number of intermediate images, excluding the two endpoints. Defaults
+        to 12.
+    outfile : str or os.PathLike, optional
+        Destination for the selected transition-state guess. Defaults to
+        ``ts_guess.xyz`` beside ``log_file``.
+    total_charge : int, optional
+        Total molecular charge. Defaults to zero.
+    max_steps : int, optional
+        Maximum optimizer steps for each NEB stage. Defaults to 1,000.
+    fmax : float, optional
+        Force threshold for the first NEB stage in eV/angstrom. The climbing
+        image stage uses half this value. Must be positive.
+    mode : {"loose", "tight"}, optional
+        ``"loose"`` runs the two standard NEB stages; ``"tight"`` also runs a
+        local refinement around the peak. Defaults to ``"loose"``.
+
+    Returns
+    -------
+    tuple
+        ``(ts_guess, guess_file)`` where ``ts_guess`` is an ASE ``Atoms``
+        object and ``guess_file`` is the written path as a ``Path``.
+
+    Raises
+    ------
+    ValueError
+        If ``fmax`` is not positive.
+    """
     if fmax <= 0:
         raise ValueError(f"fmax must be a positive value. Received: {fmax}")
     else:

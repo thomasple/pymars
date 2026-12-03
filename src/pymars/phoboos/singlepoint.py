@@ -9,7 +9,31 @@ from pymars.utils import format_batch_conformations, us
 from pymars.phoboos.utils import read_xyz_file
 
 def run_spt(xyz_file, model_file, outfile=None, total_charge=0,verbose=False):
-    "Calculate the energy of a molecular geometry using a FENNIX model"
+    """Evaluate a geometry with a FeNNIX model and print energies and forces.
+
+    The input must be a single-frame XYZ file. Model energies and forces are
+    reported in kcal/mol and kcal/mol/angstrom, respectively; model-provided
+    partial charges are printed when available.
+
+    Parameters
+    ----------
+    xyz_file : str or os.PathLike
+        Path to the XYZ geometry.
+    model_file : str or os.PathLike
+        Path to the FeNNIX model file.
+    outfile : str or os.PathLike, optional
+        Reserved argument; this implementation does not write a separate
+        output file.
+    total_charge : int, optional
+        Total molecular charge. Defaults to zero.
+    verbose : bool, optional
+        Print additional model-unit conversion information. Defaults to false.
+
+    Returns
+    -------
+    None
+        Results are printed to standard output.
+    """
 
     def _vprint(*args, **kwargs):
         if verbose:
@@ -41,6 +65,23 @@ def run_spt(xyz_file, model_file, outfile=None, total_charge=0,verbose=False):
     #print(conformation.keys())
     
     def total_energies_and_forces(full_coordinates, conformation):
+        """Evaluate FeNNIX energy, forces, and optional atomic charges.
+
+        Parameters
+        ----------
+        full_coordinates : array, shape (1, n_atoms, 3)
+            Molecular coordinates for the single input geometry.
+        conformation : mapping
+            Preprocessed FeNNol conformation passed to the model.
+
+        Returns
+        -------
+        tuple
+            ``(energies, forces, charges)``. Energies have a batch dimension,
+            forces have shape ``(1, n_atoms, 3)``, and charges have shape
+            ``(1, n_atoms)`` or are ``None`` when the model does not provide
+            them. Energies and forces are converted to kcal/mol-based units.
+        """
         coordinates_model = full_coordinates[None, :, :]
 
         # Compute ML potential energy and forces from model

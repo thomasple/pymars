@@ -10,11 +10,20 @@ __all__ = ['read_initial_configuration', 'sample_velocities', 'remove_com_veloci
 def read_initial_configuration(filename):
     """Read initial configuration from an XYZ file.
 
-    Args:
-     - filename: path to the XYZ file
-    Returns:
-     - symbols: list of atomic symbols
-     - coordinates: array of shape (N,3) with atomic coordinates
+    The frame is read and its coordinates are translated so the molecular
+    center of mass is at the origin.
+
+    Parameters
+    ----------
+    filename : str or os.PathLike
+        Path to the XYZ file.
+
+    Returns
+    -------
+    species : numpy.ndarray of int32, shape (n_atoms,)
+        Atomic numbers corresponding to the elements in the XYZ frame.
+    coordinates : numpy.ndarray, shape (n_atoms, 3)
+        Center-of-mass-centered coordinates in angstroms.
     """
     symbols, coordinates, _ = last_xyz_frame(filename)
     species = np.array([PERIODIC_TABLE_REV_IDX[s] for s in symbols], dtype=np.int32)
@@ -28,12 +37,21 @@ def read_initial_configuration(filename):
 def sample_velocities(species, temperature, rng=None, dtype=None):
     """Sample velocities from Maxwell-Boltzmann distribution at given temperature.
 
-    Args:
-     - species: array of shape (N,) with atomic species indices
-     - temperature: temperature in Kelvin
-    - rng: optional numpy random generator (np.random.Generator compatible)
-    Returns:
-     - velocities: array of shape (N,3) with sampled velocities
+    Parameters
+    ----------
+    species : array_like of int, shape (n_atoms,)
+        Atomic numbers.
+    temperature : float
+        Temperature in kelvin.
+    rng : numpy.random.Generator or compatible, optional
+        Random number generator. Defaults to NumPy's module-level RNG.
+    dtype : numpy dtype, optional
+        If provided, cast the returned velocities to this dtype.
+
+    Returns
+    -------
+    numpy.ndarray, shape (n_atoms, 3)
+        Independently sampled velocity vectors in the configured unit system.
     """
 
     kT = us.K_B * temperature
@@ -51,14 +69,29 @@ def sample_velocities(species, temperature, rng=None, dtype=None):
 
 
 def remove_com_velocity(coordinates, velocities, species):
-    """Remove center of mass linear and angular velocies
+    """Remove center-of-mass translation and rigid-body rotation from velocities.
 
-    Args:
-     - coordinates: array of shape (N,3) with atomic coordinates (assumed relative to COM)
-     - velocities: array of shape (N,3) with atomic velocities
-     - species: array of shape (N,) with atomic species indices
-    Returns:
-     - velocities: array of shape (N,3) with adjusted velocities (rotational and translational components removed)
+    Coordinates are expected to be relative to the center of mass. The inertia
+    tensor must be invertible for the rotational component to be removed.
+
+    Parameters
+    ----------
+    coordinates : array_like, shape (n_atoms, 3)
+        Center-of-mass-relative atomic coordinates.
+    velocities : array_like, shape (n_atoms, 3)
+        Atomic velocities.
+    species : array_like of int, shape (n_atoms,)
+        Atomic numbers used to obtain atomic masses.
+
+    Returns
+    -------
+    numpy.ndarray, shape (n_atoms, 3)
+        Velocities with net translational and angular momentum removed.
+
+    Raises
+    ------
+    numpy.linalg.LinAlgError
+        If the coordinates produce a singular moment-of-inertia tensor.
     """
 
     masses = ATOMIC_MASSES[species]
@@ -101,15 +134,32 @@ def sample_projectiles(
 ):
     """Sample projectile initial positions and velocities for collision simulations.
 
-    Args:
-     - n_projectiles: number of projectiles to sample
-     - temperature: temperature in Kelvin for velocity sampling
-    - distance: initial distance of projectiles from origin along -x direction (in angstroms)
-     - max_impact_parameter: maximum impact parameter in angstroms (default 0.5)
-     - rng: optional numpy random generator (np.random.Generator compatible)
-    Returns:
-     - projectile_positions: array of shape (n_projectiles,3) with initial positions
-     - projectile_velocities: array of shape (n_projectiles,3) with initial velocities
+    Impact points are sampled uniformly over a disk in the y-z plane. Projectiles
+    start at x=-distance and travel along +x.
+
+    Parameters
+    ----------
+    n_projectiles : int
+       Number of projectiles to sample.
+    temperature : float
+       Temperature in kelvin used to set projectile speed.
+    distance : float
+       Initial distance from the origin along the negative x-axis, in angstroms.
+    max_impact_parameter : float, optional
+       Radius of the impact-parameter disk, in angstroms. Defaults to 0.5.
+    projectile_species : int, optional
+       Projectile atomic number. Defaults to 18 (argon).
+    rng : numpy.random.Generator or compatible, optional
+       Random number generator. Defaults to NumPy's module-level RNG.
+    dtype : numpy dtype, optional
+       Output dtype. Defaults to float32.
+
+    Returns
+    -------
+    projectile_positions : numpy.ndarray, shape (n_projectiles, 3)
+       Initial positions in angstroms.
+    projectile_velocities : numpy.ndarray, shape (n_projectiles, 3)
+       Initial velocities in the configured unit system.
     """
 
     E = 1.5 * us.K_B * temperature  # average kinetic energy per particle
